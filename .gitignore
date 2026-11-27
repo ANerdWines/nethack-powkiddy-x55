@@ -43,6 +43,9 @@ release/
 # macOS
 .DS_Store
 
+# Windows Zone.Identifier files
+*.Identifier
+
 # Claude Code
 .claude/
 
