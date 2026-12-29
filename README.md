@@ -11,7 +11,7 @@ I have been playing Nethack since the early 90's and every few years get an itch
 
 - **Device:** Powkiddy X55 (Rockchip RK3566, 1280x720 screen)
 - **OS:** JELOS 20231029
-- **NetHack:** 5.0.0
+- **NetHack:** 5.0.1
 
 This port uses a custom SDL2 window system designed for handheld play with
 gamepad controls. No keyboard required.
