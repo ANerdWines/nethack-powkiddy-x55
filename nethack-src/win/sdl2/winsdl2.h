@@ -35,6 +35,7 @@ typedef enum {
     SDL2_DISPLAY_ASCII = 0,      /* Text-only mode */
     SDL2_DISPLAY_TILES_16,       /* 16x16 official tileset */
     SDL2_DISPLAY_TILES_32,       /* 32x32 Nevanda tileset */
+    SDL2_DISPLAY_TILES_PH32,     /* 32x32 PixelHack tileset */
     SDL2_DISPLAY_MODE_COUNT
 } sdl2_display_mode;
 
@@ -146,6 +147,7 @@ typedef struct SDL2_DisplayDesc {
     SDL_Texture *tileset;        /* Current tileset texture */
     SDL_Texture *tileset_16;     /* 16x16 official tileset */
     SDL_Texture *tileset_32;     /* 32x32 Nevanda tileset */
+    SDL_Texture *tileset_ph32;   /* 32x32 PixelHack tileset */
     int tileset_cols;            /* Tiles per row in tileset (always 40) */
     boolean use_tiles;           /* Whether to use tiles for map */
     int zoom_level;              /* Current zoom level (0-4) */

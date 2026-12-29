@@ -1,11 +1,7 @@
-/* NetHack 5.0	role.c	$NHDT-Date: 1737607158 2025/01/22 20:39:18 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.107 $ */
+/* $NHDT-Header: NetHack 5.0 role.c 2026/06/20_22:26:43 NetHack-5.0:1.113 $ */
 /* Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985-1999. */
 /*-Copyright (c) Robert Patrick Rankin, 2012. */
 /* NetHack may be freely redistributed.  See license for details. */
-/*
- * Modified November 2026 for SDL2 port (Powkiddy X55/JELOS):
- *   - Added SDL2_GRAPHICS to player selection preprocessor conditionals
- */
 
 #include "hack.h"
 
@@ -2188,7 +2184,7 @@ genl_player_selection(void)
     /*NOTREACHED*/
 }
 
-#if defined(TTY_GRAPHICS) || defined(CURSES_GRAPHICS) || defined(SHIM_GRAPHICS) || defined(SDL2_GRAPHICS)
+#if defined(TTY_GRAPHICS) || defined(CURSES_GRAPHICS) || defined(SHIM_GRAPHICS)
 /* ['#else' far below] */
 
 staticfn boolean reset_role_filtering(void);
@@ -2223,8 +2219,8 @@ genl_player_setup(int screenheight)
     /* Used to avoid "Is this ok?" if player has already specified all
      * four facets of role.
      * Note that rigid_role_checks might force any unspecified facets to
-     * have a specific value, but that will still require confirmation;
-     * player can specify the forced ones if avoiding that is demanded.
+     * have a specific value, but that would still require confirmation,
+     * except later we re-compute this check, after rigid_role_checks.
      */
     picksomething = (ROLE == ROLE_NONE || RACE == ROLE_NONE
                      || GEND == ROLE_NONE || ALGN == ROLE_NONE);
@@ -2245,6 +2241,10 @@ genl_player_setup(int screenheight)
     /* prevent unnecessary prompting if role forces race (samurai) or gender
        (valkyrie) or alignment (rogue), or race forces alignment (orc), &c */
     rigid_role_checks();
+
+    /* re-compute picksomething to avoid confirm on force role combinations. */
+    picksomething = (ROLE == ROLE_NONE || RACE == ROLE_NONE
+                     || GEND == ROLE_NONE || ALGN == ROLE_NONE);
 
     if (ROLE == ROLE_NONE || RACE == ROLE_NONE
         || GEND == ROLE_NONE || ALGN == ROLE_NONE) {

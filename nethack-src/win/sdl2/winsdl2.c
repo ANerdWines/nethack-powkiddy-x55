@@ -15,6 +15,7 @@
 /* Forward declarations */
 static void sdl2_delay_output(void);
 static int sdl2_command_menu(void);
+static void sdl2_save_manager(void);
 static void debug_log_init(void);
 static void debug_log_write(const char *fmt, ...);
 
@@ -129,7 +130,7 @@ sdl2_cycle_display_mode(void)
     if (!sdl2Display)
         return "Error";
 
-    /* Cycle to next mode */
+    /* Cycle to next mode: ASCII -> Official -> Nevanda -> PixelHack -> ASCII */
     switch (sdl2Display->display_mode) {
     case SDL2_DISPLAY_ASCII:
         /* Try 16x16 tiles next */
@@ -141,10 +142,9 @@ sdl2_cycle_display_mode(void)
             sdl2Display->use_tiles = TRUE;
             return "Official 16x16";
         }
-        /* Fall through to try 32x32 */
         /* FALLTHRU */
     case SDL2_DISPLAY_TILES_16:
-        /* Try 32x32 tiles next */
+        /* Try Nevanda 32x32 next */
         if (sdl2Display->tileset_32) {
             sdl2Display->display_mode = SDL2_DISPLAY_TILES_32;
             sdl2Display->tileset = sdl2Display->tileset_32;
@@ -153,9 +153,19 @@ sdl2_cycle_display_mode(void)
             sdl2Display->use_tiles = TRUE;
             return "Nevanda 32x32";
         }
-        /* Fall through to ASCII */
         /* FALLTHRU */
     case SDL2_DISPLAY_TILES_32:
+        /* Try PixelHack 32x32 next */
+        if (sdl2Display->tileset_ph32) {
+            sdl2Display->display_mode = SDL2_DISPLAY_TILES_PH32;
+            sdl2Display->tileset = sdl2Display->tileset_ph32;
+            sdl2Display->tile_src_w = 32;
+            sdl2Display->tile_src_h = 32;
+            sdl2Display->use_tiles = TRUE;
+            return "PixelHack 32x32";
+        }
+        /* FALLTHRU */
+    case SDL2_DISPLAY_TILES_PH32:
     default:
         /* Back to ASCII */
         sdl2Display->display_mode = SDL2_DISPLAY_ASCII;
@@ -181,6 +191,8 @@ sdl2_get_display_mode_name(void)
         return "Official 16x16";
     case SDL2_DISPLAY_TILES_32:
         return "Nevanda 32x32";
+    case SDL2_DISPLAY_TILES_PH32:
+        return "PixelHack 32x32";
     default:
         return "Unknown";
     }
@@ -547,10 +559,11 @@ sdl2_init_nhwindows(int *argcp, char **argv)
         raw_printf("SDL2: Warning - Failed to init SDL_image: %s", IMG_GetError());
     }
 
-    /* Load both tilesets */
+    /* Load all tilesets */
     sdl2Display->tileset = NULL;
     sdl2Display->tileset_16 = NULL;
     sdl2Display->tileset_32 = NULL;
+    sdl2Display->tileset_ph32 = NULL;
     sdl2Display->use_tiles = FALSE;
     sdl2Display->display_mode = SDL2_DISPLAY_ASCII;
     sdl2Display->tile_src_w = 32;
@@ -561,6 +574,7 @@ sdl2_init_nhwindows(int *argcp, char **argv)
         SDL_Surface *tile_surface;
         const char *tileset_16_path = "/storage/roms/ports/nethack/Nhtiles-500-16x16.png";
         const char *tileset_32_path = "/storage/roms/ports/nethack/nevanda_5.0_v2.png";
+        const char *tileset_ph32_path = "/storage/roms/ports/nethack/PixelHack500_32x32.png";
 
         /* Load 16x16 official tileset */
         tile_surface = IMG_Load(tileset_16_path);
@@ -582,16 +596,35 @@ sdl2_init_nhwindows(int *argcp, char **argv)
                 sdl2Display->renderer, tile_surface);
             SDL_FreeSurface(tile_surface);
             if (sdl2Display->tileset_32) {
-                raw_printf("SDL2: Loaded 32x32 tileset");
+                raw_printf("SDL2: Loaded Nevanda 32x32 tileset");
             }
         } else {
-            raw_printf("SDL2: Note: 32x32 tileset not found (optional)");
+            raw_printf("SDL2: Note: Nevanda tileset not found (optional)");
         }
 
-        /* Default to 32x32 tiles if available, else 16x16, else ASCII */
+        /* Load 32x32 PixelHack tileset */
+        tile_surface = IMG_Load(tileset_ph32_path);
+        if (tile_surface) {
+            sdl2Display->tileset_ph32 = SDL_CreateTextureFromSurface(
+                sdl2Display->renderer, tile_surface);
+            SDL_FreeSurface(tile_surface);
+            if (sdl2Display->tileset_ph32) {
+                raw_printf("SDL2: Loaded PixelHack 32x32 tileset");
+            }
+        } else {
+            raw_printf("SDL2: Note: PixelHack tileset not found (optional)");
+        }
+
+        /* Default to Nevanda 32x32 if available, else PixelHack, else 16x16, else ASCII */
         if (sdl2Display->tileset_32) {
             sdl2Display->display_mode = SDL2_DISPLAY_TILES_32;
             sdl2Display->tileset = sdl2Display->tileset_32;
+            sdl2Display->tile_src_w = 32;
+            sdl2Display->tile_src_h = 32;
+            sdl2Display->use_tiles = TRUE;
+        } else if (sdl2Display->tileset_ph32) {
+            sdl2Display->display_mode = SDL2_DISPLAY_TILES_PH32;
+            sdl2Display->tileset = sdl2Display->tileset_ph32;
             sdl2Display->tile_src_w = 32;
             sdl2Display->tile_src_h = 32;
             sdl2Display->use_tiles = TRUE;
@@ -637,6 +670,19 @@ sdl2_init_nhwindows(int *argcp, char **argv)
     /* Don't set active = TRUE here, it would cause stale text to render */
 
     iflags.window_inited = TRUE;
+
+    /* Check for --save-manager mode */
+    if (argcp && argv) {
+        int argc = *argcp;
+        for (i = 1; i < argc; i++) {
+            if (strcmp(argv[i], "--save-manager") == 0) {
+                /* Run save manager and exit */
+                sdl2_save_manager();
+                sdl2_exit_nhwindows(NULL);
+                exit(0);
+            }
+        }
+    }
 }
 
 void
@@ -667,6 +713,8 @@ sdl2_exit_nhwindows(const char *str)
             SDL_DestroyTexture(sdl2Display->tileset_16);
         if (sdl2Display->tileset_32)
             SDL_DestroyTexture(sdl2Display->tileset_32);
+        if (sdl2Display->tileset_ph32)
+            SDL_DestroyTexture(sdl2Display->tileset_ph32);
         if (sdl2Display->renderer)
             SDL_DestroyRenderer(sdl2Display->renderer);
         if (sdl2Display->window)
@@ -1281,7 +1329,7 @@ sdl2_print_glyph(winid window, coordxy x, coordxy y,
         sdl2Display->map[y][x].dirty = TRUE;
 
         /* Track player position for viewport centering */
-        if (ch == '@') {
+        if (x == u.ux && y == u.uy) {
             sdl2Display->view_cx = x;
             sdl2Display->view_cy = y;
         }
@@ -1927,6 +1975,10 @@ sdl2_nhgetch(void)
                             sdl2_pending_extcmd = "loot";
                             sdl2_refresh();
                             return '#';
+                        } else if (cmd == -5) {
+                            /* Special: show full extended command menu */
+                            sdl2_refresh();
+                            return '#';
                         } else if (cmd) {
                             sdl2_refresh();  /* Restore display */
                             return cmd;
@@ -2057,6 +2109,9 @@ sdl2_yn_function(const char *query, const char *resp, char def)
     } else if (resp && strchr(resp, 'y') && strchr(resp, 'n')) {
         /* Yes/no prompt */
         snprintf(prompt_buf, sizeof(prompt_buf), "%s (A=yes B=no)", query);
+    } else if (resp && strchr(resp, 'r') && strchr(resp, 'l') && !strchr(resp, 'y')) {
+        /* Right/Left prompt (e.g., which hand for ring) */
+        snprintf(prompt_buf, sizeof(prompt_buf), "%s (A=Right X=Left)", query);
     } else if (!resp || !*resp) {
         /* No specific responses - likely character selection [ynaq] */
         /* Check if query contains [ynaq] pattern */
@@ -2081,21 +2136,15 @@ sdl2_yn_function(const char *query, const char *resp, char def)
 
         /* Map gamepad buttons to useful responses */
         if (ch == '.') {
-            /* A button -> 'y' for yes */
-            if (resp) {
-                /* If only y/n (no other options), A = yes */
-                if (strcmp(resp, "yn") == 0 || strcmp(resp, "yn ") == 0 ||
-                    strcmp(resp, "ynq") == 0) {
-                    return 'y';
-                }
-                /* If 'n' is available (like ynaq prompts), return 'n' to choose manually */
-                if (strchr(resp, 'n')) {
-                    return 'n';
-                }
-            } else {
-                /* No resp (character selection) - A = yes */
+            /* A button -> 'y' for yes, 'r' for right */
+            if (resp && strchr(resp, 'y')) {
                 return 'y';
             }
+            /* Right/Left prompt: A = Right */
+            if (resp && strchr(resp, 'r') && strchr(resp, 'l')) {
+                return 'r';
+            }
+            /* No 'y' in response - return default */
             return def;
         }
         if (ch == 's') {
@@ -2103,9 +2152,13 @@ sdl2_yn_function(const char *query, const char *resp, char def)
             ch = '?';
         }
         if (ch == ',') {
-            /* X button -> 'r' for recover, '*' for inventory, 'a' for char selection */
+            /* X button -> 'l' for left, 'r' for recover, '*' for inventory, 'a' for char selection */
             if (!resp || !*resp) {
                 return 'a';  /* All random for character selection */
+            }
+            /* Right/Left prompt: X = Left */
+            if (strchr(resp, 'l') && strchr(resp, 'r') && !strchr(resp, 'y')) {
+                return 'l';
             }
             if (strchr(resp, 'r')) {
                 return 'r';  /* Recover option for save game recovery */
@@ -2538,6 +2591,8 @@ sdl2_command_menu(void)
     } commands[] = {
         /* Display Settings */
         { -4, "Display mode (cycle)" },   /* Special: cycle ASCII/tiles */
+        /* Extended Commands */
+        { -5, "All extended commands (#)" }, /* Special: show full ext cmd list */
         /* Movement/Actions */
         { 'o', "Open door" },
         { 'c', "Close door" },
@@ -2692,6 +2747,686 @@ sdl2_command_menu(void)
         for (i = 0; i < nitems; i++) {
             if (commands[i].cmd == ch) {
                 return ch;
+            }
+        }
+    }
+}
+
+/*
+ * Save Manager - backup and restore save files
+ */
+#include <dirent.h>
+#include <sys/stat.h>
+
+#define SAVE_DIR "/storage/roms/ports/nethack/save"
+#define BACKUP_DIR "/storage/roms/ports/nethack/save/backups"
+#define MAX_BACKUPS 50
+
+/* Copy a file from src to dst */
+static int
+copy_file(const char *src, const char *dst)
+{
+    FILE *in, *out;
+    char buf[4096];
+    size_t n;
+
+    in = fopen(src, "rb");
+    if (!in) return -1;
+
+    out = fopen(dst, "wb");
+    if (!out) {
+        fclose(in);
+        return -1;
+    }
+
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) {
+            fclose(in);
+            fclose(out);
+            return -1;
+        }
+    }
+
+    fclose(in);
+    fclose(out);
+    return 0;
+}
+
+/* Check if save directory has any save files (not backups dir) */
+static int
+count_save_files(void)
+{
+    DIR *dir;
+    struct dirent *ent;
+    int count = 0;
+
+    dir = opendir(SAVE_DIR);
+    if (!dir) return 0;
+
+    while ((ent = readdir(dir)) != NULL) {
+        if (ent->d_name[0] == '.') continue;
+        if (strcmp(ent->d_name, "backups") == 0) continue;
+        /* Count .gz files (save/level files) */
+        if (strstr(ent->d_name, ".gz")) count++;
+    }
+    closedir(dir);
+    return count;
+}
+
+/* Backup all save files to a timestamped directory */
+static int
+do_backup_save(const char *note, char *result_msg, size_t msg_size)
+{
+    DIR *dir;
+    struct dirent *ent;
+    char backup_path[512];
+    char src_path[512];
+    char dst_path[512];
+    time_t now;
+    struct tm *tm_info;
+    int count = 0;
+
+    /* Check if there are saves to backup */
+    if (count_save_files() == 0) {
+        snprintf(result_msg, msg_size, "No save files to backup");
+        return -1;
+    }
+
+    /* Create backups directory if needed */
+    mkdir(BACKUP_DIR, 0755);
+
+    /* Create timestamped backup folder */
+    time(&now);
+    tm_info = localtime(&now);
+    snprintf(backup_path, sizeof(backup_path),
+             "%s/%04d%02d%02d_%02d%02d%02d",
+             BACKUP_DIR,
+             tm_info->tm_year + 1900, tm_info->tm_mon + 1, tm_info->tm_mday,
+             tm_info->tm_hour, tm_info->tm_min, tm_info->tm_sec);
+    mkdir(backup_path, 0755);
+
+    /* Save note if provided */
+    if (note && note[0] != '\0' && note[0] != '\033') {
+        char note_path[512];
+        FILE *fp;
+        snprintf(note_path, sizeof(note_path), "%s/note.txt", backup_path);
+        fp = fopen(note_path, "w");
+        if (fp) {
+            fprintf(fp, "%s\n", note);
+            fclose(fp);
+        }
+    }
+
+    /* Copy all save files */
+    dir = opendir(SAVE_DIR);
+    if (!dir) {
+        snprintf(result_msg, msg_size, "Cannot open save directory");
+        return -1;
+    }
+
+    while ((ent = readdir(dir)) != NULL) {
+        if (ent->d_name[0] == '.') continue;
+        if (strcmp(ent->d_name, "backups") == 0) continue;
+        if (!strstr(ent->d_name, ".gz")) continue;
+
+        snprintf(src_path, sizeof(src_path), "%s/%s", SAVE_DIR, ent->d_name);
+        snprintf(dst_path, sizeof(dst_path), "%s/%s", backup_path, ent->d_name);
+
+        if (copy_file(src_path, dst_path) == 0) {
+            count++;
+        }
+    }
+    closedir(dir);
+
+    snprintf(result_msg, msg_size, "Backed up %d file(s) to %s",
+             count, strrchr(backup_path, '/') + 1);
+    return count > 0 ? 0 : -1;
+}
+
+/* List available backups, returns count */
+static int
+list_backups(char backups[][64], int max_backups)
+{
+    DIR *dir;
+    struct dirent *ent;
+    int count = 0;
+
+    dir = opendir(BACKUP_DIR);
+    if (!dir) return 0;
+
+    while ((ent = readdir(dir)) != NULL && count < max_backups) {
+        if (ent->d_name[0] == '.') continue;
+        /* Check if it's a directory (backup folder) */
+        char path[512];
+        struct stat st;
+        snprintf(path, sizeof(path), "%s/%s", BACKUP_DIR, ent->d_name);
+        if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+            strncpy(backups[count], ent->d_name, 63);
+            backups[count][63] = '\0';
+            count++;
+        }
+    }
+    closedir(dir);
+
+    /* Sort by name (which is timestamp, so newest last) */
+    for (int i = 0; i < count - 1; i++) {
+        for (int j = i + 1; j < count; j++) {
+            if (strcmp(backups[i], backups[j]) < 0) {
+                char tmp[64];
+                strcpy(tmp, backups[i]);
+                strcpy(backups[i], backups[j]);
+                strcpy(backups[j], tmp);
+            }
+        }
+    }
+
+    return count;
+}
+
+/* Restore from a backup */
+static int
+do_restore_backup(const char *backup_name, char *result_msg, size_t msg_size)
+{
+    DIR *dir;
+    struct dirent *ent;
+    char backup_path[512];
+    char src_path[512];
+    char dst_path[512];
+    int count = 0;
+
+    snprintf(backup_path, sizeof(backup_path), "%s/%s", BACKUP_DIR, backup_name);
+
+    dir = opendir(backup_path);
+    if (!dir) {
+        snprintf(result_msg, msg_size, "Cannot open backup: %s", backup_name);
+        return -1;
+    }
+
+    /* First, remove existing save files */
+    DIR *save_dir = opendir(SAVE_DIR);
+    if (save_dir) {
+        while ((ent = readdir(save_dir)) != NULL) {
+            if (ent->d_name[0] == '.') continue;
+            if (strcmp(ent->d_name, "backups") == 0) continue;
+            if (!strstr(ent->d_name, ".gz")) continue;
+            snprintf(dst_path, sizeof(dst_path), "%s/%s", SAVE_DIR, ent->d_name);
+            remove(dst_path);
+        }
+        closedir(save_dir);
+    }
+
+    /* Copy backup files to save directory */
+    while ((ent = readdir(dir)) != NULL) {
+        if (ent->d_name[0] == '.') continue;
+        if (!strstr(ent->d_name, ".gz")) continue;
+
+        snprintf(src_path, sizeof(src_path), "%s/%s", backup_path, ent->d_name);
+        snprintf(dst_path, sizeof(dst_path), "%s/%s", SAVE_DIR, ent->d_name);
+
+        if (copy_file(src_path, dst_path) == 0) {
+            count++;
+        }
+    }
+    closedir(dir);
+
+    snprintf(result_msg, msg_size, "Restored %d file(s) from %s", count, backup_name);
+    return count > 0 ? 0 : -1;
+}
+
+/* Delete a backup */
+static int
+do_delete_backup(const char *backup_name, char *result_msg, size_t msg_size)
+{
+    DIR *dir;
+    struct dirent *ent;
+    char backup_path[512];
+    char file_path[512];
+
+    snprintf(backup_path, sizeof(backup_path), "%s/%s", BACKUP_DIR, backup_name);
+
+    dir = opendir(backup_path);
+    if (!dir) {
+        snprintf(result_msg, msg_size, "Cannot open backup: %s", backup_name);
+        return -1;
+    }
+
+    /* Delete all files in backup */
+    while ((ent = readdir(dir)) != NULL) {
+        if (ent->d_name[0] == '.') continue;
+        snprintf(file_path, sizeof(file_path), "%s/%s", backup_path, ent->d_name);
+        remove(file_path);
+    }
+    closedir(dir);
+
+    /* Remove the directory */
+    if (rmdir(backup_path) == 0) {
+        snprintf(result_msg, msg_size, "Deleted backup: %s", backup_name);
+        return 0;
+    } else {
+        snprintf(result_msg, msg_size, "Failed to delete: %s", backup_name);
+        return -1;
+    }
+}
+
+/* Format backup name for display (YYYYMMDD_HHMMSS -> YYYY-MM-DD HH:MM:SS + note) */
+static void
+format_backup_name(const char *name, char *display, size_t size)
+{
+    char note_path[512];
+    char note[64] = "";
+    FILE *fp;
+
+    /* Try to read note file */
+    snprintf(note_path, sizeof(note_path), "%s/%s/note.txt", BACKUP_DIR, name);
+    fp = fopen(note_path, "r");
+    if (fp) {
+        if (fgets(note, sizeof(note), fp)) {
+            /* Remove trailing newline */
+            char *nl = strchr(note, '\n');
+            if (nl) *nl = '\0';
+        }
+        fclose(fp);
+    }
+
+    if (strlen(name) >= 15) {
+        if (note[0]) {
+            snprintf(display, size, "%.4s-%.2s-%.2s %.2s:%.2s - %s",
+                     name, name+4, name+6, name+9, name+11, note);
+        } else {
+            snprintf(display, size, "%.4s-%.2s-%.2s %.2s:%.2s:%.2s",
+                     name, name+4, name+6, name+9, name+11, name+13);
+        }
+    } else {
+        strncpy(display, name, size - 1);
+        display[size - 1] = '\0';
+    }
+}
+
+/* Simple text input for save manager (uses on-screen keyboard) */
+static void
+save_manager_input(const char *prompt, char *bufp, size_t bufsize)
+{
+    int cursor_x = 0, cursor_y = 0;
+    int buf_pos = 0;
+    int shifted = 0;
+    int ch;
+    int i, j;
+    char display_buf[256];
+    SDL_Rect rect;
+    SDL_Surface *surface;
+    SDL_Texture *texture;
+    int cell_w, cell_h, start_x, start_y;
+
+    cell_w = (SDL2_SCREEN_WIDTH - 80) / OSK_COLS;
+    cell_h = 50;
+    start_x = 40;
+    start_y = SDL2_SCREEN_HEIGHT - (OSK_ROWS * cell_h) - 80;
+
+    bufp[0] = '\0';
+
+    while (1) {
+        const char **rows = shifted ? osk_rows_shift : osk_rows;
+
+        SDL_SetRenderDrawColor(sdl2Display->renderer, 0, 0, 0, 255);
+        SDL_RenderClear(sdl2Display->renderer);
+
+        /* Draw prompt */
+        surface = TTF_RenderText_Blended(sdl2Display->font, prompt,
+                                         sdl2_colors[CLR_WHITE]);
+        if (surface) {
+            texture = SDL_CreateTextureFromSurface(sdl2Display->renderer, surface);
+            if (texture) {
+                rect.x = 20; rect.y = 20;
+                SDL_QueryTexture(texture, NULL, NULL, &rect.w, &rect.h);
+                SDL_RenderCopy(sdl2Display->renderer, texture, NULL, &rect);
+                SDL_DestroyTexture(texture);
+            }
+            SDL_FreeSurface(surface);
+        }
+
+        /* Draw current input */
+        snprintf(display_buf, sizeof(display_buf), "> %s_", bufp);
+        surface = TTF_RenderText_Blended(sdl2Display->font, display_buf,
+                                         sdl2_colors[CLR_BRIGHT_GREEN]);
+        if (surface) {
+            texture = SDL_CreateTextureFromSurface(sdl2Display->renderer, surface);
+            if (texture) {
+                rect.x = 20; rect.y = 60;
+                SDL_QueryTexture(texture, NULL, NULL, &rect.w, &rect.h);
+                SDL_RenderCopy(sdl2Display->renderer, texture, NULL, &rect);
+                SDL_DestroyTexture(texture);
+            }
+            SDL_FreeSurface(surface);
+        }
+
+        /* Draw keyboard */
+        for (i = 0; i < OSK_ROWS; i++) {
+            int row_len = strlen(rows[i]);
+            for (j = 0; j < row_len && j < OSK_COLS; j++) {
+                char key[2] = { rows[i][j], '\0' };
+                int x = start_x + j * cell_w;
+                int y = start_y + i * cell_h;
+
+                rect.x = x + 2;
+                rect.y = y + 2;
+                rect.w = cell_w - 4;
+                rect.h = cell_h - 4;
+
+                if (i == cursor_y && j == cursor_x) {
+                    SDL_SetRenderDrawColor(sdl2Display->renderer, 80, 80, 180, 255);
+                } else {
+                    SDL_SetRenderDrawColor(sdl2Display->renderer, 50, 50, 50, 255);
+                }
+                SDL_RenderFillRect(sdl2Display->renderer, &rect);
+                SDL_SetRenderDrawColor(sdl2Display->renderer, 120, 120, 120, 255);
+                SDL_RenderDrawRect(sdl2Display->renderer, &rect);
+
+                surface = TTF_RenderText_Blended(sdl2Display->font, key,
+                    (i == cursor_y && j == cursor_x) ? sdl2_colors[CLR_WHITE]
+                                                     : sdl2_colors[CLR_GRAY]);
+                if (surface) {
+                    texture = SDL_CreateTextureFromSurface(sdl2Display->renderer, surface);
+                    if (texture) {
+                        SDL_Rect dst;
+                        SDL_QueryTexture(texture, NULL, NULL, &dst.w, &dst.h);
+                        dst.x = x + (cell_w - dst.w) / 2;
+                        dst.y = y + (cell_h - dst.h) / 2;
+                        SDL_RenderCopy(sdl2Display->renderer, texture, NULL, &dst);
+                        SDL_DestroyTexture(texture);
+                    }
+                    SDL_FreeSurface(surface);
+                }
+            }
+        }
+
+        /* Instructions */
+        const char *help = "A:type B:back X:space Y:SHIFT Start:OK Select:skip";
+        surface = TTF_RenderText_Blended(sdl2Display->font, help,
+                                         sdl2_colors[CLR_GRAY]);
+        if (surface) {
+            texture = SDL_CreateTextureFromSurface(sdl2Display->renderer, surface);
+            if (texture) {
+                rect.x = 20;
+                rect.y = SDL2_SCREEN_HEIGHT - 35;
+                SDL_QueryTexture(texture, NULL, NULL, &rect.w, &rect.h);
+                SDL_RenderCopy(sdl2Display->renderer, texture, NULL, &rect);
+                SDL_DestroyTexture(texture);
+            }
+            SDL_FreeSurface(surface);
+        }
+
+        SDL_RenderPresent(sdl2Display->renderer);
+
+        ch = sdl2_osk_input();
+
+        /* Navigation */
+        if (ch == 'h' && cursor_x > 0) cursor_x--;
+        if (ch == 'l' && cursor_x < OSK_COLS - 1) cursor_x++;
+        if (ch == 'k' && cursor_y > 0) cursor_y--;
+        if (ch == 'j' && cursor_y < OSK_ROWS - 1) cursor_y++;
+
+        /* Type character */
+        if (ch == 'A') {
+            const char **r = shifted ? osk_rows_shift : osk_rows;
+            if (cursor_y < OSK_ROWS && cursor_x < (int)strlen(r[cursor_y])) {
+                char c = r[cursor_y][cursor_x];
+                if (buf_pos < (int)bufsize - 2) {
+                    bufp[buf_pos++] = c;
+                    bufp[buf_pos] = '\0';
+                }
+            }
+            shifted = 0;
+        }
+
+        /* Backspace */
+        if (ch == 'B') {
+            if (buf_pos > 0) {
+                bufp[--buf_pos] = '\0';
+            }
+        }
+
+        /* Space */
+        if (ch == 'X') {
+            if (buf_pos < (int)bufsize - 2) {
+                bufp[buf_pos++] = ' ';
+                bufp[buf_pos] = '\0';
+            }
+        }
+
+        /* Shift toggle */
+        if (ch == 'Y') {
+            shifted = !shifted;
+        }
+
+        /* Done */
+        if (ch == '\r') {
+            SDL_Event ev;
+            while (SDL_GameControllerGetButton(sdl2Display->controller,
+                       SDL_CONTROLLER_BUTTON_START)) {
+                SDL_Delay(16);
+                SDL_PollEvent(&ev);
+            }
+            SDL_Delay(100);
+            while (SDL_PollEvent(&ev)) { }
+            return;
+        }
+
+        /* Cancel/Skip */
+        if (ch == '\033') {
+            SDL_Event ev;
+            bufp[0] = '\0';  /* Empty string means no note */
+            while (SDL_GameControllerGetButton(sdl2Display->controller,
+                       SDL_CONTROLLER_BUTTON_BACK)) {
+                SDL_Delay(16);
+                SDL_PollEvent(&ev);
+            }
+            SDL_Delay(100);
+            while (SDL_PollEvent(&ev)) { }
+            return;
+        }
+    }
+}
+
+/*
+ * Save Manager main menu
+ */
+static void
+sdl2_save_manager(void)
+{
+    int cursor = 0;
+    int ch;
+    char msg[256] = "";
+    char backups[MAX_BACKUPS][64];
+    int num_backups;
+    int save_count;
+
+    while (1) {
+        int y;
+        char buf[256];
+        char display_name[64];
+
+        /* Refresh data */
+        save_count = count_save_files();
+        num_backups = list_backups(backups, MAX_BACKUPS);
+
+        /* Render menu */
+        SDL_SetRenderDrawColor(sdl2Display->renderer, 0, 0, 0, 255);
+        SDL_RenderClear(sdl2Display->renderer);
+
+        sdl2_render_text(0, 0, "-- NetHack Save Manager --", CLR_WHITE, ATR_BOLD);
+
+        y = 2;
+
+        /* Status */
+        snprintf(buf, sizeof(buf), "Current save files: %d", save_count);
+        sdl2_render_text(0, y++, buf, CLR_GRAY, ATR_NONE);
+        snprintf(buf, sizeof(buf), "Backups available: %d", num_backups);
+        sdl2_render_text(0, y++, buf, CLR_GRAY, ATR_NONE);
+        y++;
+
+        /* Menu items */
+        const char *menu_items[] = {
+            "Backup current save",
+            "Restore from backup",
+            "Delete a backup",
+            "Exit"
+        };
+        int num_items = 4;
+
+        for (int i = 0; i < num_items; i++) {
+            if (i == cursor) {
+                SDL_Rect highlight;
+                highlight.x = 0;
+                highlight.y = y * sdl2Display->font_height;
+                highlight.w = SDL2_SCREEN_WIDTH;
+                highlight.h = sdl2Display->font_height;
+                SDL_SetRenderDrawColor(sdl2Display->renderer, 60, 60, 100, 255);
+                SDL_RenderFillRect(sdl2Display->renderer, &highlight);
+            }
+            snprintf(buf, sizeof(buf), "%d. %s", i + 1, menu_items[i]);
+            sdl2_render_text(0, y++, buf,
+                            (i == cursor) ? CLR_WHITE : CLR_GRAY, ATR_NONE);
+        }
+
+        y++;
+
+        /* Show recent backups */
+        if (num_backups > 0) {
+            sdl2_render_text(0, y++, "Recent backups:", CLR_CYAN, ATR_NONE);
+            for (int i = 0; i < num_backups && i < 5; i++) {
+                format_backup_name(backups[i], display_name, sizeof(display_name));
+                snprintf(buf, sizeof(buf), "  %s", display_name);
+                sdl2_render_text(0, y++, buf, CLR_GRAY, ATR_NONE);
+            }
+        }
+
+        /* Show message */
+        if (msg[0]) {
+            sdl2_render_text(0, SDL2_ROWS - 2, msg, CLR_YELLOW, ATR_NONE);
+        }
+
+        sdl2_render_text(0, SDL2_ROWS - 1, "A=select  B=exit  D-pad=navigate",
+                        CLR_GRAY, ATR_NONE);
+
+        SDL_RenderPresent(sdl2Display->renderer);
+
+        ch = sdl2_nhgetch();
+
+        if (ch == '\033') {  /* B button / ESC */
+            return;
+        }
+
+        if (ch == 'k' || ch == 'K') {
+            if (cursor > 0) cursor--;
+        }
+        if (ch == 'j' || ch == 'J') {
+            if (cursor < num_items - 1) cursor++;
+        }
+
+        if (ch == '.' || ch == '\r' || ch == ' ') {  /* A button / Enter */
+            switch (cursor) {
+            case 0:  /* Backup */
+                {
+                    char note[64];
+                    save_manager_input("Enter note (e.g. Lvl 5 Mines):", note, sizeof(note));
+                    do_backup_save(note, msg, sizeof(msg));
+                }
+                break;
+
+            case 1:  /* Restore */
+                if (num_backups == 0) {
+                    strcpy(msg, "No backups available");
+                } else {
+                    /* Show backup selection submenu */
+                    int bcursor = 0;
+                    while (1) {
+                        SDL_SetRenderDrawColor(sdl2Display->renderer, 0, 0, 0, 255);
+                        SDL_RenderClear(sdl2Display->renderer);
+                        sdl2_render_text(0, 0, "-- Select Backup to Restore --",
+                                        CLR_WHITE, ATR_BOLD);
+                        y = 2;
+                        for (int i = 0; i < num_backups; i++) {
+                            if (i == bcursor) {
+                                SDL_Rect hl;
+                                hl.x = 0;
+                                hl.y = y * sdl2Display->font_height;
+                                hl.w = SDL2_SCREEN_WIDTH;
+                                hl.h = sdl2Display->font_height;
+                                SDL_SetRenderDrawColor(sdl2Display->renderer,
+                                                      60, 60, 100, 255);
+                                SDL_RenderFillRect(sdl2Display->renderer, &hl);
+                            }
+                            format_backup_name(backups[i], display_name,
+                                              sizeof(display_name));
+                            sdl2_render_text(0, y++, display_name,
+                                            (i == bcursor) ? CLR_WHITE : CLR_GRAY,
+                                            ATR_NONE);
+                        }
+                        sdl2_render_text(0, SDL2_ROWS - 1,
+                                        "A=restore  B=cancel", CLR_GRAY, ATR_NONE);
+                        SDL_RenderPresent(sdl2Display->renderer);
+
+                        ch = sdl2_nhgetch();
+                        if (ch == '\033') break;
+                        if (ch == 'k' && bcursor > 0) bcursor--;
+                        if (ch == 'j' && bcursor < num_backups - 1) bcursor++;
+                        if (ch == '.' || ch == '\r' || ch == ' ') {
+                            do_restore_backup(backups[bcursor], msg, sizeof(msg));
+                            break;
+                        }
+                    }
+                }
+                break;
+
+            case 2:  /* Delete */
+                if (num_backups == 0) {
+                    strcpy(msg, "No backups to delete");
+                } else {
+                    /* Show backup selection submenu */
+                    int bcursor = 0;
+                    while (1) {
+                        SDL_SetRenderDrawColor(sdl2Display->renderer, 0, 0, 0, 255);
+                        SDL_RenderClear(sdl2Display->renderer);
+                        sdl2_render_text(0, 0, "-- Select Backup to Delete --",
+                                        CLR_WHITE, ATR_BOLD);
+                        y = 2;
+                        for (int i = 0; i < num_backups; i++) {
+                            if (i == bcursor) {
+                                SDL_Rect hl;
+                                hl.x = 0;
+                                hl.y = y * sdl2Display->font_height;
+                                hl.w = SDL2_SCREEN_WIDTH;
+                                hl.h = sdl2Display->font_height;
+                                SDL_SetRenderDrawColor(sdl2Display->renderer,
+                                                      60, 60, 100, 255);
+                                SDL_RenderFillRect(sdl2Display->renderer, &hl);
+                            }
+                            format_backup_name(backups[i], display_name,
+                                              sizeof(display_name));
+                            sdl2_render_text(0, y++, display_name,
+                                            (i == bcursor) ? CLR_WHITE : CLR_GRAY,
+                                            ATR_NONE);
+                        }
+                        sdl2_render_text(0, SDL2_ROWS - 1,
+                                        "A=delete  B=cancel", CLR_GRAY, ATR_NONE);
+                        SDL_RenderPresent(sdl2Display->renderer);
+
+                        ch = sdl2_nhgetch();
+                        if (ch == '\033') break;
+                        if (ch == 'k' && bcursor > 0) bcursor--;
+                        if (ch == 'j' && bcursor < num_backups - 1) bcursor++;
+                        if (ch == '.' || ch == '\r' || ch == ' ') {
+                            do_delete_backup(backups[bcursor], msg, sizeof(msg));
+                            num_backups = list_backups(backups, MAX_BACKUPS);
+                            if (bcursor >= num_backups) bcursor = num_backups - 1;
+                            if (bcursor < 0) break;
+                        }
+                    }
+                }
+                break;
+
+            case 3:  /* Exit */
+                return;
             }
         }
     }
@@ -3096,4 +3831,45 @@ sdl2_status_update(int fieldidx, genericptr_t ptr, int chg,
 {
     /* TODO: Implement proper status rendering in Phase 4 */
     genl_status_update(fieldidx, ptr, chg, percent, color, colormasks);
+}
+
+/*
+ * Stubs for unixtty.c functions - not needed for SDL2 port
+ * These are defined in unixtty.c but we don't link that for SDL2.
+ * They deal with terminal/TTY functions which are irrelevant for SDL2.
+ */
+void
+linux_mapon(void)
+{
+    /* No-op for SDL2 */
+}
+
+void
+linux_mapoff(void)
+{
+    /* No-op for SDL2 */
+}
+
+void
+check_linux_console(void)
+{
+    /* No-op for SDL2 - we don't use Linux console */
+}
+
+void
+init_linux_cons(void)
+{
+    /* No-op for SDL2 - we don't use Linux console */
+}
+
+void
+intron(void)
+{
+    /* No-op for SDL2 - no keyboard interrupts to toggle */
+}
+
+void
+introff(void)
+{
+    /* No-op for SDL2 - no keyboard interrupts to toggle */
 }

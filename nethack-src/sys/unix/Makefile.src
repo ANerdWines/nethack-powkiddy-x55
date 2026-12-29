@@ -6,6 +6,62 @@
 # Root of source tree:
 NHSROOT=..
 
+#-----------------------------------------------------------------------
+# Cross-compilation for Powkiddy X55 (aarch64/JELOS)
+# Usage: make CROSS_TO_AARCH64=1 WANT_WIN_SDL2=1 all
+#-----------------------------------------------------------------------
+ifdef CROSS_TO_AARCH64
+# Cross compiler
+CC = aarch64-linux-gnu-gcc
+TARGET_CC = aarch64-linux-gnu-gcc
+TARGETPFX = ../targets/aarch64/
+# Target paths
+SDL2_INCDIR = ../targets/aarch64/SDL2
+SDL2_LIBDIR = ../targets/aarch64/lib
+NCURSES_INCDIR = ../targets/aarch64/ncurses/include
+# Compiler flags for cross-compile
+CFLAGS = -O2 -I../include -I../lib/lua-5.4.8/src \
+	-I$(NCURSES_INCDIR) -I$(NCURSES_INCDIR)/ncurses \
+	-DDLB -DCROSSCOMPILE -DCROSSCOMPILE_TARGET -DCROSS_TO_AARCH64 \
+	-DHACKDIR=\"/storage/roms/ports/nethack\" \
+	-DSYSCF -DSYSCF_FILE=\"/storage/roms/ports/nethack/sysconf\" \
+	-DSECURE -DTIMED_DELAY -DDUMPLOG -DSELF_RECOVER \
+	-DCONFIG_ERROR_SECURE=FALSE -DNOMAIL \
+	-Wall -Wextra -Wno-missing-field-initializers -Wreturn-type -Wunused \
+	-Wformat -Wswitch -Wshadow -Wwrite-strings -Wimplicit \
+	-Wimplicit-function-declaration -Wimplicit-int -Wmissing-parameter-type \
+	-Wold-style-definition -Wstrict-prototypes -Wno-unused-result \
+	-Wmissing-declarations -Wmissing-prototypes -pedantic -Wformat-nonliteral
+TARGET_CFLAGS = $(CFLAGS)
+# SDL2 window port settings
+ifdef WANT_WIN_SDL2
+CFLAGS += -DSDL2_GRAPHICS -DNOTTYGRAPHICS -DDEFAULT_WINDOW_SYS=\"sdl2\" -I$(SDL2_INCDIR)
+TARGET_CFLAGS = $(CFLAGS)
+WINSRC = $(WINSDL2SRC)
+WINOBJ = $(WINSDL2OBJ)
+WINLIB =
+TARGET_LIBS = -L$(SDL2_LIBDIR) -Wl,--allow-shlib-undefined -lSDL2 -lSDL2_ttf -lSDL2_image
+# SDL2-only build: exclude unixtty.c (requires curses)
+SYSSRC = ../sys/share/ioctl.c ../sys/unix/unixmain.c \
+	../sys/unix/unixunix.c ../sys/unix/unixres.c
+SYSOBJ = $(TARGETPFX)ioctl.o $(TARGETPFX)unixmain.o \
+	$(TARGETPFX)unixunix.o $(TARGETPFX)unixres.o
+endif
+# Game binary name
+GAME = nethack
+GAMEBIN = $(TARGETPFX)$(GAME)
+# Use cross-compiled Lua library
+LUALIB = $(TARGETPFX)lua548.a
+LUALIBS = $(LUALIB) -lm
+# Cross-compile tools
+TARGET_LINK = aarch64-linux-gnu-gcc
+TARGET_AR = aarch64-linux-gnu-ar
+TARGET_ARFLAGS = rcs
+AR = aarch64-linux-gnu-ar
+ARFLAGS = rcs
+endif
+#-----------------------------------------------------------------------
+
 # newer makes predefine $(MAKE) to 'make' and do smarter processing of
 # recursive make calls if $(MAKE) is used
 # these makes allow $(MAKE) to be overridden by the environment if someone
@@ -46,16 +102,20 @@ SHELL=/bin/sh
 # If we're cross-compiling, a hints file will override this
 # to a unique target directory, but otherwise it just goes in
 # ../src
+ifndef CROSS_TO_AARCH64
 TARGETPFX=
+endif
 
 # Pick the SYSSRC and SYSOBJ lines corresponding to your desired operating
 # system.
 #
-# for UNIX systems
+# for UNIX systems (skipped if SDL2-only cross-compile)
+ifndef WANT_WIN_SDL2
 SYSSRC = ../sys/share/ioctl.c ../sys/share/unixtty.c ../sys/unix/unixmain.c \
 	../sys/unix/unixunix.c ../sys/unix/unixres.c
 SYSOBJ = $(TARGETPFX)ioctl.o $(TARGETPFX)unixmain.o $(TARGETPFX)unixtty.o \
 	$(TARGETPFX)unixunix.o $(TARGETPFX)unixres.o
+endif
 #
 # for Systos
 # SYSSRC = ../sys/atari/tos.c ../sys/share/pcmain.c ../sys/share/pcsys.c \
@@ -212,6 +272,7 @@ MOCPATH ?= $(QTDIR)/bin/$(MOC)
 # a hints file. TARGETPFX was set above earlier.
 TARGET_CC = $(CC)
 TARGET_CFLAGS = $(CFLAGS) $(CSTD)
+ifndef CROSS_TO_AARCH64
 TARGET_LINK = $(LINK)
 TARGET_LFLAGS = $(LFLAGS)
 TARGET_CXX = $(CXX)
@@ -219,6 +280,7 @@ TARGET_CXXFLAGS = $(CXXFLAGS)
 TARGET_LIBS = $(LIBS)
 TARGET_AR = $(AR)
 TARGET_ARFLAGS = $(ARFLAGS)
+endif
 
 # we specify C preprocessor flags via CFLAGS; files built with default rules
 # might include $(CPPFLAGS) which could get a value from user's environment;
@@ -508,8 +570,10 @@ MAKEDEFS = ../util/makedefs
 # -lm required by lua
 LUA_VERSION ?=5.4.8
 LUABASE = liblua-$(LUA_VERSION).a
+ifndef CROSS_TO_AARCH64
 LUALIB = ../lib/lua/$(LUABASE)
 LUALIBS = $(LUALIB) -lm $(DLLIB)
+endif
 LUAHEADERS = lib/lua-$(LUA_VERSION)/src
 
 # timestamp files to reduce `make' overhead and shorten .o dependency lists
@@ -522,7 +586,7 @@ HACKCSRC = allmain.c alloc.c apply.c artifact.c attrib.c ball.c bones.c \
 	   botl.c calendar.c cmd.c coloratt.c dbridge.c decl.c detect.c dig.c display.c \
 	   dlb.c do.c do_name.c do_wear.c dog.c dogmove.c dokick.c dothrow.c \
 	   drawing.c dungeon.c earlyarg.c eat.c end.c engrave.c exper.c explode.c \
-	   extralev.c files.c fountain.c hack.c hacklib.c \
+	   extralev.c files.c fountain.c hack.c hacklib.c hackperm.c \
 	   getpos.c glyphs.c iactions.c insight.c invent.c isaac64.c light.c \
 	   lock.c mail.c makemon.c mcastu.c mdlib.c mhitm.c \
 	   mhitu.c minion.c mklev.c mkmap.c mkmaze.c mkobj.c mkroom.c mon.c \
@@ -530,7 +594,7 @@ HACKCSRC = allmain.c alloc.c apply.c artifact.c attrib.c ball.c bones.c \
 	   nhlua.c nhlsel.c nhlobj.c nhmd4.c o_init.c objects.c objnam.c \
 	   options.c pager.c pickup.c pline.c polyself.c potion.c pray.c \
 	   priest.c quest.c questpgr.c read.c rect.c region.c report.c restore.c \
-	   rip.c rnd.c role.c rumors.c save.c selvar.c sfbase.c sfstruct.c \
+	   revision.c rip.c rnd.c role.c rumors.c save.c selvar.c sfbase.c sfstruct.c \
 	   shk.c shknam.c sit.c sounds.c sp_lev.c spell.c stairs.c steal.c steed.c \
 	   strutil.c symbols.c sys.c teleport.c \
 	   timeout.c topten.c track.c trap.c u_init.c utf8map.c \
@@ -606,7 +670,7 @@ HOBJ = $(TARGETPFX)allmain.o $(TARGETPFX)alloc.o \
 	$(TARGETPFX)end.o $(TARGETPFX)engrave.o $(TARGETPFX)exper.o \
 	$(TARGETPFX)explode.o $(TARGETPFX)extralev.o $(TARGETPFX)files.o \
 	$(TARGETPFX)fountain.o $(TARGETPFX)getpos.o $(TARGETPFX)glyphs.o \
-	$(TARGETPFX)hack.o $(TARGETPFX)iactions.o $(TARGETPFX)insight.o \
+	$(TARGETPFX)hack.o $(TARGETPFX)hackperm.o $(TARGETPFX)iactions.o $(TARGETPFX)insight.o \
 	$(TARGETPFX)invent.o $(TARGETPFX)isaac64.o $(TARGETPFX)light.o \
 	$(TARGETPFX)lock.o $(TARGETPFX)mail.o $(TARGETPFX)makemon.o \
 	$(TARGETPFX)mcastu.o $(TARGETPFX)mdlib.o $(TARGETPFX)mhitm.o \
@@ -622,7 +686,7 @@ HOBJ = $(TARGETPFX)allmain.o $(TARGETPFX)alloc.o \
 	$(TARGETPFX)potion.o $(TARGETPFX)pray.o $(TARGETPFX)priest.o \
 	$(TARGETPFX)quest.o $(TARGETPFX)questpgr.o $(TARGETPFX)read.o \
 	$(TARGETPFX)rect.o $(TARGETPFX)region.o $(TARGETPFX)report.o \
-	$(TARGETPFX)restore.o $(TARGETPFX)rip.o $(TARGETPFX)rnd.o \
+	$(TARGETPFX)restore.o $(TARGETPFX)revision.o $(TARGETPFX)rip.o $(TARGETPFX)rnd.o \
 	$(TARGETPFX)role.o $(TARGETPFX)rumors.o $(TARGETPFX)save.o \
 	$(TARGETPFX)selvar.o $(TARGETPFX)sfbase.o $(TARGETPFX)sfstruct.o \
 	$(TARGETPFX)shk.o $(TARGETPFX)shknam.o $(TARGETPFX)sit.o \
@@ -655,8 +719,14 @@ create_responsefiles:
 pregame: $(RESPONSEFILES)
 	$(PREGAME)
 
+# When cross-compiling, skip makedefs (must be pre-built with host compiler)
+ifdef CROSS_TO_AARCH64
+$(GAME):	pregame $(LUALIB) $(SYSTEM)
+	@echo "$(GAME) is up to date."
+else
 $(GAME):	pregame $(MAKEDEFS) $(LUALIB) $(WAVS) $(SYSTEM)
 	@echo "$(GAME) is up to date."
+endif
 
 Sysunix: $(HOSTOBJ) $(HOBJ) $(TARGET_HACKLIB) $(DATE_O) $(BUILDMORE) Makefile
 	@echo "Linking $(GAME)."
@@ -775,6 +845,9 @@ tile.c: ../win/share/tilemap.c $(HACK_H)
 
 hacklib.a: hacklib.o
 	$(AR) $(ARFLAGS) $@ hacklib.o
+
+$(TARGETPFX)hacklib.a: $(TARGETPFX)hacklib.o
+	$(AR) $(ARFLAGS) $@ $(TARGETPFX)hacklib.o
 
 ../win/gnome/gn_rip.h: ../win/X11/rip.xpm
 	cp ../win/X11/rip.xpm ../win/gnome/gn_rip.h
